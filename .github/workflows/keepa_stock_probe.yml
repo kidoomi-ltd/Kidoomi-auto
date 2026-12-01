@@ -1,0 +1,30 @@
+name: Keepa Stock Probe (read-only one-off)
+
+# Does Keepa return a stock QUANTITY with stats+buybox (no offers calls)? Spends ~3 tokens per ASIN, touches
+# nothing else. See keepa_stock_probe.py.
+
+on:
+  workflow_dispatch:
+    inputs:
+      asins:
+        description: "ASINs, comma or space separated"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Probe
+        env:
+          KEEPA_API_KEY: ${{ secrets.KEEPA_API_KEY }}
+          ASINS: ${{ inputs.asins }}
+        run: python -u keepa_stock_probe.py
