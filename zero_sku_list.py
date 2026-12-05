@@ -82,14 +82,60 @@ def main():
 
         results = with_retry(_do, what="zero batch", max_attempts=3) or []
         answered = {str(r.get("sku")): r for r in results if isinstance(r, dict)}
-        for s, _p in part:
+        for s, p in part:
             err = (answered.get(s) or {}).get("error")
-            if err:
+            if not err:
+                ok += 1
+            elif "does not exist" in str(err) and _zero_by_live_spelling(onbuy, s, p):
+                ok += 1
+            else:
                 failed += 1
                 log.warning("FAILED %s: %s", s, err)
-            else:
-                ok += 1
     log.info("DONE: %d zeroed, %d failed, %d protected skipped", ok, failed, len(skipped))
+
+
+def _zero_by_live_spelling(onbuy, sku, price):
+    """A PUT the list spelling bounced ("SKU does not exist") can still land: the live SKU may carry
+    invisible characters (the Kidoomi trailing-space TV class) that the list lost. One filtered GET
+    recovers the listing record's RAW spelling; if it differs, one PUT with that spelling."""
+    def _find():
+        resp = onbuy._send("GET", f"{BASE_URL}/listings", what=f"find {sku}",
+                           params={"site_id": onbuy.site_id, "filter[sku]": sku, "limit": 5}, timeout=60)
+        raise_for_status(resp, what=f"find {sku}")
+        body = resp.json()
+        return body.get("results") if isinstance(body, dict) else body
+
+    try:
+        records = with_retry(_find, what=f"find {sku}", max_attempts=2) or []
+    except Exception as exc:  # noqa: BLE001 - a failed lookup just leaves the SKU in the failed count
+        log.warning("lookup of %s failed: %s", sku, str(exc)[:80])
+        return False
+    raw = next((str(r.get("sku")) for r in records if isinstance(r, dict) and str(r.get("sku") or "").strip() == sku), None)
+    if raw is None:
+        log.info("%s: no live listing found - gone from OnBuy, nothing to zero", sku)
+        return False
+    if raw == sku:
+        return False        # same spelling: the bounce is real, not a spelling loss
+
+    def _put():
+        payload = {"site_id": onbuy.site_id, "seller_id": onbuy.seller_id,
+                   "listings": [{"sku": raw, "price": price, "stock": 0, "boost_marketing_commission": 0}]}
+        resp = onbuy._send("PUT", f"{BASE_URL}/listings/by-sku", what=f"zero {raw!r}", json=payload, timeout=60)
+        raise_for_status(resp, what=f"zero {raw!r}")
+        body = resp.json()
+        return body.get("results") if isinstance(body, dict) else body
+
+    try:
+        results = with_retry(_put, what=f"zero {raw!r}", max_attempts=2) or []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("retry PUT for %s (live spelling %r) failed: %s", sku, raw, str(exc)[:80])
+        return False
+    err = next((r.get("error") for r in results if isinstance(r, dict) and r.get("error")), None)
+    if err:
+        log.warning("retry with live spelling %r still refused: %s", raw, err)
+        return False
+    log.info("%s zeroed under its LIVE spelling %r (list spelling bounced)", sku, raw)
+    return True
 
 
 if __name__ == "__main__":
