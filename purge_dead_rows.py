@@ -7,6 +7,9 @@ Rows (first product tab only; the Amazon tab is not touched):
   oos    Stock is 0, the sync has visited the row (Last Checked Time set) and the supplier link is an eBay item - AND eBay confirms it right now: the item is removed /
          ended / reported OUT_OF_STOCK, or - when eBay merely sent no price or no availability block ("estimatedAvailabilities can be null at random") - a second look a few
          seconds later says the same. An item eBay shows in stock is left alone (the sheet's 0 was stale); a failed fetch deletes nothing.
+  dead   Sync Status says the eBay listing is unavailable ("Skipped: eBay listing unavailable - replace or remove the link" or the older dead-link spellings), the row has
+         been visited and the supplier link is an eBay item - confirmed with eBay exactly like an 'oos' row before anything is deleted (user 2026-12-05: inactive eBay rows
+         are deleted from the sheet and OnBuy automatically; the Amazon tab stays untouched as ever).
 Never touched: a SKU on more than one sheet row, a SKU in protected_skus.txt, a SKU on an order that still has to be dispatched (when the orders cannot be read the
 rows that may be live are held, never guessed), a row without a SKU.
 
@@ -43,12 +46,13 @@ DRY_RUN = (os.getenv("DRY_RUN") or "1").strip().lower() not in ("0", "no", "fals
 MAX_ROWS = int(os.getenv("MAX_ROWS") or "200")
 MAX_EBAY_CHECKS = int(os.getenv("MAX_EBAY_CHECKS") or "250")
 EBAY_RESERVE = int(os.getenv("EBAY_RESERVE") or "300")
-KINDS = tuple(k.strip() for k in (os.getenv("KINDS") or "brand,oos").split(",") if k.strip())
+KINDS = tuple(k.strip() for k in (os.getenv("KINDS") or "brand,oos,dead").split(",") if k.strip())
 MASS_MIN = int(os.getenv("MASS_MIN") or "300")
 MASS_FRACTION = float(os.getenv("MASS_FRACTION") or "0.35")
 ALLOW_MASS = (os.getenv("ALLOW_MASS") or "").strip().lower() in ("1", "yes", "true")
 NEEDED = ("SKU", "Supplier URL", "Stock", "Sync Status", "Last Checked Time")
 DEFINITIVE = ("removed", "ended", "out_of_stock")        # what eBay itself says about an item that is gone
+DEAD_MARKERS = ("ebay listing unavailable", "dead ebay link", "no longer available")  # the sync's Sync Status spellings for a dead supplier link
 REMOVABLE_OUTCOMES = ("ok", "gone", "suspended")         # OnBuy answers after which the sheet row may go
 
 
@@ -117,11 +121,13 @@ def is_brand_blocked(sync, brand, today=None):
 
 
 def classify(r, today=None):
-    """'brand' | 'oos' | None for one eBay-tab row (the eBay confirmation of an 'oos' row comes later)."""
+    """'brand' | 'oos' | 'dead' | None for one eBay-tab row (the eBay confirmation of an 'oos' or 'dead' row comes later)."""
     if is_brand_blocked(r["sync"], r["brand"], today):
         return "brand"
     if r["stock"] == 0 and r["checked"] and "/itm/" in r["url"]:
         return "oos"
+    if r["checked"] and "/itm/" in r["url"] and any(m in r["sync"].lower() for m in DEAD_MARKERS):
+        return "dead"
     return None
 
 
@@ -145,11 +151,11 @@ def plan_purge(rows, *, protected=frozenset(), counts=None, kinds=("brand", "oos
 
 
 def hold_open_orders(cands, open_skus):
-    """Split candidates on the open-order test. open_skus None = the orders could not be read: whatever may be live (an 'oos' row, or a created one) is held."""
+    """Split candidates on the open-order test. open_skus None = the orders could not be read: whatever may be live (an 'oos'/'dead' row, or a created one) is held."""
     keep, held = [], []
     for c in cands:
         if open_skus is None:
-            if c["kind"] == "oos" or c["created"]:
+            if c["kind"] in ("oos", "dead") or c["created"]:
                 held.append((c, c["kind"], "orders could not be read - a row that may be live is not touched"))
                 continue
         elif norm(c["sku"]) in open_skus:
@@ -196,10 +202,10 @@ def oos_verdict(fetch, url, sleep=time.sleep):
 
 
 def select_final(cands, fetch, max_rows, max_checks, sleep=time.sleep):
-    """The rows to delete this run, in order: brand rows first, then 'oos' rows - freshest Last Checked Time first (what this sync run just found) - each
-    confirmed with eBay. Returns (final, stats) where stats counts the verdicts and says whether eBay's rate limit stopped the confirmations."""
+    """The rows to delete this run, in order: brand rows first, then 'oos' and 'dead' rows - freshest Last Checked Time first (what this sync run just
+    found) - each confirmed with eBay. Returns (final, stats) where stats counts the verdicts and says whether eBay's rate limit stopped the confirmations."""
     final = [c for c in cands if c["kind"] == "brand"][:max_rows]
-    oos = sorted([c for c in cands if c["kind"] == "oos"], key=lambda c: gx.parse_time(c["checked"]), reverse=True)
+    oos = sorted([c for c in cands if c["kind"] in ("oos", "dead")], key=lambda c: gx.parse_time(c["checked"]), reverse=True)
     stats = {"gone": 0, "alive": 0, "unknown": 0, "calls": 0, "unconfirmed": 0, "rate_limited": False, "why": Counter()}
     for n, c in enumerate(oos):
         if len(final) >= max_rows or stats["calls"] >= max_checks:
@@ -382,7 +388,8 @@ def list_suspended(book):
 # ---------------------------------------------------------------- the run
 def report(rows, cands, held, final, stats):
     kinds = Counter(c["kind"] for c in cands)
-    print(f"eBay tab: {len(rows)} rows | looking dead: brand-blocked {kinds.get('brand', 0)}, out of stock {kinds.get('oos', 0)} | held back {len(held)}")
+    print(f"eBay tab: {len(rows)} rows | looking dead: brand-blocked {kinds.get('brand', 0)}, out of stock {kinds.get('oos', 0)}, "
+          f"dead link {kinds.get('dead', 0)} | held back {len(held)}")
     for why, n in Counter(f"{k}: {w}" for _r, k, w in held).most_common():
         print(f"  held {n:5d}  {why}")
     if stats:
@@ -390,8 +397,8 @@ def report(rows, cands, held, final, stats):
               f"({stats['calls']} call(s)), not looked at this run {stats['unconfirmed']}" + (" - eBay's rate limit stopped it" if stats["rate_limited"] else ""))
         for why, n in stats["why"].most_common(6):
             print(f"    {n:5d}  {why}")
-    print(f"TO DELETE THIS RUN: {len(final)} row(s) (brand {sum(1 for c in final if c['kind'] == 'brand')}, out of stock {sum(1 for c in final if c['kind'] == 'oos')}; "
-          f"{sum(1 for c in final if c['created'])} marked live on OnBuy)")
+    print(f"TO DELETE THIS RUN: {len(final)} row(s) (brand {sum(1 for c in final if c['kind'] == 'brand')}, out of stock {sum(1 for c in final if c['kind'] == 'oos')}, "
+          f"dead link {sum(1 for c in final if c['kind'] == 'dead')}; {sum(1 for c in final if c['created'])} marked live on OnBuy)")
     for c in final[:15]:
         print(f"    row {c['row']} SKU {c['sku']} {c['title'][:44]!r} | {c['kind']}{' - ' + c['confirmed'] if c.get('confirmed') else ''}")
 
@@ -441,7 +448,7 @@ def main():
     held += order_held
 
     fetch, checks = None, MAX_EBAY_CHECKS
-    if any(c["kind"] == "oos" for c in cands):
+    if any(c["kind"] in ("oos", "dead") for c in cands):
         token = gx.get_ebay_token() if os.getenv("EBAY_CLIENT_ID") else None
         if token:
             left = gx.ebay_calls_remaining(token)
@@ -449,10 +456,10 @@ def main():
                 checks = min(checks, max(0, left - EBAY_RESERVE))
             fetch = lambda u: gx.get_ebay_data(u, token)
         else:
-            print("no eBay token - the out-of-stock rows cannot be confirmed and are left alone this run")
+            print("no eBay token - the out-of-stock and dead-link rows cannot be confirmed and are left alone this run")
     final_oos_blocked = fetch is None
     if final_oos_blocked:
-        cands = [c for c in cands if c["kind"] != "oos"]
+        cands = [c for c in cands if c["kind"] not in ("oos", "dead")]
     final, stats = select_final(cands, fetch or (lambda u: (True, {})), MAX_ROWS, checks)
     report(rows, cands, held, final, stats if fetch else None)
 
@@ -466,7 +473,9 @@ def main():
     outcomes = delete_on_onbuy(onbuy, [c["sku"] for c in final])
     tally = Counter(o if o in ("ok", "gone", "suspended") else "other" for o in outcomes.values())
     print(f"OnBuy: {dict(tally)}")
-    removable = [dict(c, reason=("brand blocked" if c["kind"] == "brand" else f"out of stock on eBay ({c.get('confirmed', '')})")
+    removable = [dict(c, reason=("brand blocked" if c["kind"] == "brand"
+                             else f"out of stock on eBay ({c.get('confirmed', '')})" if c["kind"] == "oos"
+                             else f"dead eBay link ({c.get('confirmed', '')})")
                       + f" | OnBuy: {outcomes.get(c['sku'], 'n/a')}") for c in final if may_remove_row(c, outcomes.get(c["sku"]))]
     kept = [c for c in final if not may_remove_row(c, outcomes.get(c["sku"]))]
     for c in kept[:10]:
@@ -489,8 +498,8 @@ def main():
             + "\n".join(f"  {s}  {titles.get(s, '')}" for s in suspended))
     if errors:
         notify.send_alert_email(f"Purge: {len(errors)} OnBuy delete(s) failed", "Not deleted this run (their rows stay and are retried):\n" + "\n".join(f"  {s}: {outcomes[s]}" for s in errors[:50]))
-    print(f"PURGE DONE: {deleted} row(s) removed (brand {sum(1 for c in removable if c['kind'] == 'brand')}, out of stock {sum(1 for c in removable if c['kind'] == 'oos')}); "
-          f"suspended on OnBuy {len(suspended)}; OnBuy errors {len(errors)}")
+    print(f"PURGE DONE: {deleted} row(s) removed (brand {sum(1 for c in removable if c['kind'] == 'brand')}, out of stock {sum(1 for c in removable if c['kind'] == 'oos')}, "
+          f"dead link {sum(1 for c in removable if c['kind'] == 'dead')}); suspended on OnBuy {len(suspended)}; OnBuy errors {len(errors)}")
 
 
 def guarded_main(fn=None):

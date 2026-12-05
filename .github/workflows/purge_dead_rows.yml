@@ -21,9 +21,9 @@ on:
         required: false
         default: "250"
       kinds:
-        description: "brand,oos (comma-separated)"
+        description: "brand,oos,dead (comma-separated; dead = Sync Status says the eBay listing is unavailable, eBay-confirmed)"
         required: false
-        default: "brand,oos"
+        default: "brand,oos,dead"
       allow_mass:
         description: "yes = skip the 'implausibly many rows' breaker (a deliberate mass clean-up)"
         required: false

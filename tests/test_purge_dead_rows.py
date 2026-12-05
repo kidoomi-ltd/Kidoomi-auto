@@ -399,3 +399,42 @@ def test_the_syncs_hosted_xml_read_is_retried_and_never_replaced_by_an_empty_fee
     assert "storage.upload_feed(local_path=FEED_FILE, remote_path=FEED_FILE)" in text
     # the upload sits in the else branch of that test, so a failed read can never publish the empty feed
     assert text.index("if _feed_rows is None:") < text.index("storage.upload_feed(")
+
+
+# ---------------------------------------------------------------- the dead-link class (user 2026-12-05: inactive eBay rows are deleted automatically)
+DEAD_SYNC = "Skipped: eBay listing unavailable - replace or remove the link"
+
+
+def test_a_dead_link_row_counts_whatever_its_stock():
+    assert pd.classify(row(stock=5, sync=DEAD_SYNC), TODAY) == "dead"
+    assert pd.classify(row(stock=None, sync=DEAD_SYNC), TODAY) == "dead"
+    assert pd.classify(row(stock=3, sync="Skipped: dead eBay link"), TODAY) == "dead"
+
+
+def test_a_dead_link_row_still_needs_a_visit_and_an_ebay_link():
+    assert pd.classify(row(sync=DEAD_SYNC, checked=""), TODAY) is None
+    assert pd.classify(row(sync=DEAD_SYNC, url="https://www.amazon.co.uk/dp/B0ABCDEFGH"), TODAY) is None
+    assert pd.classify(row(sync=DEAD_SYNC, url=""), TODAY) is None
+
+
+def test_stock_zero_wins_over_the_dead_marker():
+    assert pd.classify(row(stock=0, sync=DEAD_SYNC), TODAY) == "oos"
+
+
+def test_dead_rows_are_confirmed_with_ebay_and_ride_the_same_caps(monkeypatch):
+    monkeypatch.setattr(pd.time, "sleep", lambda s: None)
+    cands = [dict(row(2, "A", stock=5, sync=DEAD_SYNC), kind="dead"), dict(row(3, "B", stock=5, sync=DEAD_SYNC), kind="dead")]
+    f = Seq((False, "ended"), (True, ""))
+    final, stats = pd.select_final(cands, f, 10, 10, sleep=lambda s: None)
+    assert [c["sku"] for c in final] == ["A"] and stats["gone"] == 1 and stats["alive"] == 1
+    assert final[0]["confirmed"] == "ended"
+
+
+def test_when_the_orders_cannot_be_read_a_dead_row_is_held_too():
+    cands = [dict(row(2, "A", sync=DEAD_SYNC), kind="dead")]
+    keep, held = pd.hold_open_orders(cands, None)
+    assert keep == [] and held[0][2] == "orders could not be read - a row that may be live is not touched"
+
+
+def test_the_default_kinds_include_dead():
+    assert pd.KINDS == ("brand", "oos", "dead")
