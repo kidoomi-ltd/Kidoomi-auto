@@ -1,0 +1,43 @@
+name: Zero SKU List (batched stock 0)
+
+# Takes the stock off every SKU in a committed list file in ONE batched PUT (price stays the listing's own,
+# from the list). Built for the 2026-12-05 orphan hold: orphan listings out of stock until their supplier
+# links are added. See zero_sku_list.py.
+
+on:
+  workflow_dispatch:
+    inputs:
+      list_file:
+        description: "Repo path of the list (lines: sku|price)"
+        required: true
+      dry_run:
+        description: "yes = print the plan only, no = send stock 0"
+        required: false
+        default: "yes"
+
+concurrency:
+  group: onbuy-api
+  cancel-in-progress: false
+
+jobs:
+  zero:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Zero the listed SKUs
+        env:
+          ONBUY_USE_SANDBOX: "false"
+          ONBUY_CONSUMER_KEY: ${{ secrets.ONBUY_CONSUMER_KEY }}
+          ONBUY_SECRET_KEY: ${{ secrets.ONBUY_SECRET_KEY }}
+          ONBUY_SELLER_ID: ${{ secrets.ONBUY_SELLER_ID }}
+          ONBUY_SITE_ID: ${{ secrets.ONBUY_SITE_ID }}
+          LIST_FILE: ${{ inputs.list_file }}
+          DRY_RUN: ${{ inputs.dry_run == 'no' && '0' || '1' }}
+        run: python zero_sku_list.py
