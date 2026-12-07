@@ -112,6 +112,14 @@ def test_dead_marked_rows_do_not_count_against_the_stock_read():
     assert pd.stock_column_unread(dead + blank)                                             # the readable remainder is still blank = unread tab
 
 
+def test_unvisited_rows_do_not_count_against_the_stock_read():
+    pasted = [row(n, str(n), stock=None, checked="") for n in range(2000)]                  # freshly pasted, never synced
+    visited = [row(n + 3000, str(n + 3000), stock=1) for n in range(120)]
+    assert not pd.stock_column_unread(pasted + visited)                                     # blank Stock on unvisited rows is expected
+    visited_blank = [row(n + 6000, str(n + 6000), stock=None) for n in range(120)]
+    assert pd.stock_column_unread(pasted + visited_blank)                                   # the visited rows themselves are unreadable
+
+
 # ---------------------------------------------------------------- the eBay confirmation
 class Seq:
     """fetch() that answers from a list: (available, reason) tuples or exceptions."""
