@@ -171,8 +171,10 @@ def mass_tripped(n_candidates, n_rows, allow=ALLOW_MASS, min_count=MASS_MIN, fra
 
 
 def stock_column_unread(rows):
-    """A Stock column that is mostly blank / non-numeric means the tab was read wrongly (or never synced): deciding on it would be a guess."""
-    withsku = [r for r in rows if r["sku"]]
+    """A Stock column that is mostly blank / non-numeric means the tab was read wrongly (or never synced): deciding on it would be a guess.
+    A row the sync itself marks as a dead eBay link legitimately has no Stock, so it does not count against the read
+    (2026-12-07: 196 dead Kidoomi rows tripped this guard and blocked their own purge)."""
+    withsku = [r for r in rows if r["sku"] and not any(m in r["sync"].lower() for m in DEAD_MARKERS)]
     return len(withsku) >= 100 and sum(1 for r in withsku if r["stock"] is not None) < 0.5 * len(withsku)
 
 

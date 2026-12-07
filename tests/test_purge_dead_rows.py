@@ -104,6 +104,14 @@ def test_a_stock_column_that_is_mostly_blank_is_an_unread_tab():
     assert not pd.stock_column_unread([row(n, str(n), stock=None) for n in range(20)])      # too few rows to judge
 
 
+def test_dead_marked_rows_do_not_count_against_the_stock_read():
+    dead = [row(n, str(n), stock=None, sync="eBay listing unavailable (2026-12-01) - confirmed gone") for n in range(196)]
+    live = [row(n + 300, str(n + 300), stock=1) for n in range(120)]
+    assert not pd.stock_column_unread(dead + live)                                          # a dead majority is expected, the rest is readable
+    blank = [row(n + 600, str(n + 600), stock=None) for n in range(120)]
+    assert pd.stock_column_unread(dead + blank)                                             # the readable remainder is still blank = unread tab
+
+
 # ---------------------------------------------------------------- the eBay confirmation
 class Seq:
     """fetch() that answers from a list: (available, reason) tuples or exceptions."""
