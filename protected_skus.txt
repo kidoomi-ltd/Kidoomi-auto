@@ -11,3 +11,5 @@
 982374499102  # Amazon row 3516: row = Nutella Advent Calendar with Treats and Gifts | page = Nutella Exclusive Giant Christmas Advent Cale
 # 2026-12-04 the nightly found these listings showing ANOTHER product - zeroed and frozen automatically; release only after the page or the row is fixed
 # 2026-12-04 the nightly found these listings showing ANOTHER product - zeroed and frozen automatically; release only after the page or the row is fixed
+# 2026-12-12 the nightly found these listings showing ANOTHER product - zeroed and frozen automatically; release only after the page or the row is fixed
+974605234545  # Amazon row 3431: row = Herd Mentality Ultimate Christmas Board Games | page = Herd Mentality Board Game: Family and Party G
